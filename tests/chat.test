@@ -1,0 +1,123 @@
+package require tcltest
+package require ttrek-web-chat
+package require tpersist-sqlite
+namespace import ::tcltest::test
+namespace eval ::suite {}
+proc ::suite::setup {} {
+    variable db [::tpersist::db_connect -database :memory: -autobegin 0]
+    ::ttrek::web::chat::initdb $db
+    variable store [::ttrek::web::chat::create -connection $db -scope main]
+    variable id [::ttrek::web::chat::member $store 1 create alice Inbox]
+}
+proc ::suite::cleanup {} {::tpersist::db_disconnect $::suite::db}
+proc ::suite::member {op who args} {::ttrek::web::chat::member $::suite::store 1 $op $who {*}$args}
+test chat-1.1 {stable ids, paged history, idempotent retries and conflicting keys} -setup ::suite::setup -body {
+    set id $::suite::id
+    set a [::suite::member send alice $id first k1]
+    set b [::suite::member send alice $id second k2]
+    set replay [::suite::member send alice $id first k1]
+    catch {::suite::member send alice $id another k1} msg options
+    ::suite::member reply alice $id $a answer
+    ::suite::member reply alice $id $a answer
+    set row [lindex [::suite::member history alice $id $b] 0]
+    list [expr {$a eq $replay}] [dict get $options -errorcode] [dict get $row prompt] [dict get $row events]
+} -cleanup ::suite::cleanup -result {1 {TTREK DATA 409} first {{seq 1 kind completed payload answer}}}
+test chat-1.2 {scope and owner isolation; safe binding rejects anonymous reads and read-only changes} -setup ::suite::setup -body {
+    set operations [dict create support [list ::ttrek::web::chat::member $::suite::store 0]]
+    set result {}
+    foreach script [list [list ::suite::member history bob $::suite::id] \
+            [list ::ttrek::web::chat::safe_interp_chat / {} $operations list support] \
+            [list ::ttrek::web::chat::safe_interp_chat / alice $operations send support $::suite::id hi k1] \
+            [list ::ttrek::web::chat::member [dict replace $::suite::store -scope second] 1 history alice $::suite::id]] {
+        catch $script msg opts
+        lappend result [dict get $opts -errorcode]
+    }
+    set result
+} -cleanup ::suite::cleanup -result {{TTREK DATA 404} {TTREK DATA 403} {TTREK DATA 403} {TTREK DATA 404}}
+test chat-1.3 {provider callback invoked once per key; callbacks may decorate escaped message content} -setup ::suite::setup -body {
+    set ::suite::count 0
+    set store [dict replace $::suite::store -reply [list apply {{owner id text turn} {incr ::suite::count; return "<b>$text</b>"}}]]
+    foreach key {k k} {::ttrek::web::chat::member $store 1 send alice $::suite::id {Hi!} $key}
+    set row [lindex [::suite::member history alice $::suite::id] 0]
+    set html [::ttrek::web::chat::render_turn [dict create -decorate [list apply {{row req ctx} {return {<aside>tools</aside>}}}]] $row {} {}]
+    list $::suite::count [string match {*&lt;b&gt;Hi!&lt;/b&gt;*} $html] [string match {*<aside>tools</aside>*} $html] \
+        [string match {*data-pending="false"*} $html]
+} -cleanup ::suite::cleanup -result {1 1 1 1}
+test chat-1.4 {input defaults, event resume precedence, typed poll envelope} -body {
+    set page {events {{kind completed seq 3 data {message {S done}}}} cursor 3 terminal true}
+    set reply [::ttrek::web::chat::poll_response $page]
+    set body [::tjson::typed_to_simple [::tjson::json_to_typed [dict get $reply body]]]
+    set raw [::ttrek::web::chat::cursor {queryString after=7}]
+    list $raw [::ttrek::web::chat::cursor {headers {Last-Event-ID 9} queryStringParameters {after 7}}] \
+        [dict get [lindex [dict get $body events] 0] data message] [dict get [::ttrek::web::chat::settings {}] chat_transport]
+} -result {7 9 done polling}
+test chat-1.5 {stream sends headers, frames and finish; a drained reconnect returns 204} -setup {
+    namespace eval ::twebserver {}
+    proc ::twebserver::open_stream {conn} {return ::suite::stream}
+    set ::suite::writes {}
+    proc ::suite::stream {op args} {lappend ::suite::writes [list $op {*}$args]}
+    proc ::suite::pager {cursor} {
+        if {$cursor} {return {events {} cursor 1 terminal true}}
+        return {events {{kind completed seq 1 data {message {S done}}}} cursor 1 terminal true}
+    }
+} -body {
+    set response [::ttrek::web::chat::open_stream connection ::suite::pager 0]
+    set reconnect [::ttrek::web::chat::open_stream connection ::suite::pager 1]
+    list [dict get $response streamed] [expr {[lindex $::suite::writes 1 1] eq "id: 1\nevent: completed\ndata: {\"message\":\"done\"}\n\n"}] \
+        [lindex $::suite::writes end] [dict get $reconnect statusCode]
+} -cleanup {rename ::suite::stream {}; rename ::twebserver::open_stream {}} -result {1 1 finish 204}
+test chat-1.6 {accepted, terminal and registered widget views run the trusted decorator with the current turn} -setup {
+    ::suite::setup
+    package require ttrek-web-user 2.0
+    package require ttrek-web-widgets 0.1.3
+    package require tpathexp
+    set ::env(ENV) LOCAL
+    set db $::suite::db
+    ::ttrek::web::user::initdb $db {db_dialect sqlite}
+    set aead [::tink::register_keyset [::tink::aead::create_keyset AES256_GCM]]
+    set mac [::tink::register_keyset [::tink::mac::create_keyset HMAC_SHA256]]
+    set users [::ttrek::web::user::create -connection $db -config [dict create secure_cookies false \
+        require_https_origin false allow_loopback_origin true allow_oauth_http true show_verification_codes true \
+        require_email_delivery false aws_email_enabled false db_dialect sqlite tenant chat aead $aead mac $mac email_hash_salt chat]]
+    set auth [::ttrek::web::user::prepare_mount -store $users -config {origin http://localhost:8080}]
+    set uid user_[::ksuid::generate_ksuid]
+    ::ttrek::web::user::insert $users web_user_users [dict create id $uid active 1 verified 1 email_key [::ttrek::web::user::email_key $users chat@example.com] \
+        email [::ttrek::web::user::seal $users chat@example.com [list email $uid]] password unused mfa_secret {} last_step -1 revision 0 created_at 1 last_seen_at 1]
+    set token [::ttrek::web::user::new_session $users auth $uid]
+    set response [::ttrek::web::user::set_cookie $auth [::ttrek::web::core::response 200 ok] $token]
+    set headers [dict create Host localhost:8080 Origin http://localhost:8080 Cookie [lindex [split [dict get $response headers Set-Cookie] {;}] 0]]
+    set request [dict create httpMethod GET headers $headers]
+    set router [::tpathexp::router]
+    set registry [::ttrek::web::widgets::Registry new [list apply {{rule req ctx} {return 1}}]]
+    set decorator [list apply {{turn req ctx} {
+        set action [expr {[llength [dict get $turn events]] ? "Download" : "Pending"}]
+        return "<aside>$action</aside>"
+    }}]
+    set m [::ttrek::web::chat::mount $router -user $auth -store $::suite::store -decorate $decorator]
+    $registry register ttrek-web-chat $m
+} -body {
+    set id [::suite::member create $uid Support]
+    set csrf [::ttrek::web::chat::csrf $m $request {}]
+    set post [dict create httpMethod POST headers [dict merge $headers [dict create content-type application/json x-csrf-token $csrf idempotency-key first]] body {{"prompt":"Hello"}}]
+    set accepted [::ttrek::web::chat::dispatch $m send $post {} [dict create id $id]]
+    set json [::tjson::typed_to_simple [::tjson::json_to_typed [dict get $accepted body]]]
+    set run [dict get $json id]
+    ::suite::member reply $uid $id $run Finished
+    set final [::ttrek::web::chat::dispatch $m turn $request {} [dict create id $run]]
+    set foreign [::ttrek::web::chat::dispatch $m turn {httpMethod GET headers {}} {} [dict create id $run]]
+    set widgets [$registry collect [list chat/conversation [dict create conversation $id] transcript]]
+    set result [$registry fragments $widgets $request {}]
+    set html [lindex [dict get [lindex [dict get $result widget_fragments] 1] transcript] 1]
+    list [dict get $accepted statusCode] [string match {*<aside>Pending</aside>*} [dict get $json fragment]] \
+        [dict get $final statusCode] [string match {*<aside>Download</aside>*} [dict get $final body]] \
+        [dict get $foreign statusCode] [string match {*<aside>Download</aside>*} $html] [string match {*data-chat-composer*} $html]
+} -cleanup {
+    $registry destroy
+    $router destroy
+    ::tink::unregister_keyset $aead
+    ::tink::unregister_keyset $mac
+    ::suite::cleanup
+} -result {202 1 200 1 401 1 1}
+set failed $::tcltest::numTests(Failed)
+::tcltest::cleanupTests
+if {$failed} {exit 1}

@@ -1,0 +1,6 @@
+{% include "chat-messages.jinja" %}
+{% call chat_turn(turn.id, turn.status, turn.cursor) %}
+  {{ user_message(turn.prompt) }}
+  {% for event in turn.events %}{{ reply_message(event.payload) }}{% endfor %}
+  {{ turn.decoration | safe }}
+{% endcall %}

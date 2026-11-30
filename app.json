@@ -1,0 +1,245 @@
+{
+  "format": "ttrek-web-app/1",
+  "package": "ttrek-web-chat",
+  "summary": "Owner-scoped conversations, a composer and replayable chat updates.",
+  "safeInterp": {
+    "command": "chat",
+    "target": "::ttrek::web::chat::safe_interp_chat",
+    "binding": "instances"
+  },
+  "mount": {
+    "command": "::ttrek::web::chat::mount",
+    "prefix": {
+      "option": "-prefix",
+      "default": "/chat",
+      "allowRoot": false
+    },
+    "docs": "README.md"
+  },
+  "widgets": {
+    "namespace": "chat",
+    "elements": {
+      "conversation": {
+        "template": "conversation.jinja",
+        "access": {
+          "signedIn": true
+        },
+        "properties": {
+          "conversation": {
+            "type": "string"
+          }
+        },
+        "prepare": [
+          "::ttrek::web::chat::widget_fields",
+          {
+            "bind": "config"
+          },
+          "conversation"
+        ]
+      },
+      "messages": {
+        "template": "messages.jinja",
+        "access": {
+          "signedIn": true
+        },
+        "properties": {
+          "conversation": {
+            "type": "string"
+          }
+        },
+        "prepare": [
+          "::ttrek::web::chat::widget_fields",
+          {
+            "bind": "config"
+          },
+          "messages"
+        ]
+      },
+      "composer": {
+        "template": "composer.jinja",
+        "access": {
+          "signedIn": true
+        },
+        "properties": {
+          "conversation": {
+            "type": "string"
+          }
+        },
+        "prepare": [
+          "::ttrek::web::chat::widget_fields",
+          {
+            "bind": "config"
+          },
+          "composer"
+        ]
+      }
+    }
+  },
+  "inputs": {
+    "settings.chat_transport": {
+      "type": "string",
+      "default": "polling",
+      "summary": "Receive updates using polling or streaming. Streaming requires a streaming HTTP listener."
+    },
+    "settings.chat_poll_interval_ms": {
+      "type": "integer",
+      "default": 1500,
+      "summary": "Milliseconds between requests while waiting for updates.",
+      "minimum": 100,
+      "maximum": 60000
+    },
+    "settings.chat_title": {
+      "type": "string",
+      "default": "Chat",
+      "summary": "Heading on the conversation index."
+    },
+    "settings.chat_placeholder": {
+      "type": "string",
+      "default": "Message",
+      "summary": "Placeholder in the message composer."
+    },
+    "settings.chat_max_message_chars": {
+      "type": "integer",
+      "default": 12000,
+      "summary": "Maximum characters in an outgoing user message.",
+      "minimum": 1,
+      "maximum": 65536
+    },
+    "settings.chat_reply_mode": {
+      "type": "string",
+      "default": "manual",
+      "summary": "Choose manual replies, local echo, or the host-configured AI provider."
+    }
+  },
+  "router": {
+    "engine": "tpathexp",
+    "strict": true
+  },
+  "routerMiddleware": [],
+  "routes": [
+    {
+      "id": "index",
+      "summary": "List or create conversations.",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "",
+      "handler": [
+        "::ttrek::web::chat::dispatch",
+        {
+          "bind": "config"
+        },
+        "index"
+      ],
+      "access": {
+        "signedIn": true
+      }
+    },
+    {
+      "id": "asset",
+      "summary": "Serve the browser chat client.",
+      "methods": [
+        "GET"
+      ],
+      "path": "/_assets/chat.js",
+      "handler": [
+        "::ttrek::web::chat::dispatch",
+        {
+          "bind": "config"
+        },
+        "asset"
+      ]
+    },
+    {
+      "id": "thread",
+      "summary": "Show one conversation.",
+      "methods": [
+        "GET"
+      ],
+      "path": "/:id",
+      "handler": [
+        "::ttrek::web::chat::dispatch",
+        {
+          "bind": "config"
+        },
+        "thread"
+      ],
+      "access": {
+        "signedIn": true
+      }
+    },
+    {
+      "id": "send",
+      "summary": "Submit a message.",
+      "methods": [
+        "POST"
+      ],
+      "path": "/:id/messages",
+      "handler": [
+        "::ttrek::web::chat::dispatch",
+        {
+          "bind": "config"
+        },
+        "send"
+      ],
+      "access": {
+        "signedIn": true
+      }
+    },
+    {
+      "id": "turn",
+      "summary": "Render a single authorized turn and its host decoration.",
+      "methods": [
+        "GET"
+      ],
+      "path": "/:id/turn",
+      "handler": [
+        "::ttrek::web::chat::dispatch",
+        {
+          "bind": "config"
+        },
+        "turn"
+      ],
+      "access": {
+        "signedIn": true
+      }
+    },
+    {
+      "id": "poll",
+      "summary": "Read a bounded page of events.",
+      "methods": [
+        "GET"
+      ],
+      "path": "/:id/poll",
+      "handler": [
+        "::ttrek::web::chat::dispatch",
+        {
+          "bind": "config"
+        },
+        "poll"
+      ],
+      "access": {
+        "signedIn": true
+      }
+    },
+    {
+      "id": "events",
+      "summary": "Stream events after a cursor.",
+      "methods": [
+        "GET"
+      ],
+      "path": "/:id/events",
+      "handler": [
+        "::ttrek::web::chat::dispatch",
+        {
+          "bind": "config"
+        },
+        "events"
+      ],
+      "access": {
+        "signedIn": true
+      }
+    }
+  ]
+}

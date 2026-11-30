@@ -1,0 +1,4 @@
+<div role="log" aria-label="Messages" data-chat-messages data-thread="{{ widget_data.url }}" data-prefix="{{ widget_data.prefix }}" data-stream="{{ widget_data.stream_url }}" data-transport="{{ widget_data.transport }}" data-poll-interval="{{ widget_data.poll_interval }}">
+  {% for turn in widget_data.turns %}{{ turn | safe }}{% endfor %}
+</div>
+<script defer src="{{ widget_data.prefix }}/_assets/chat.js"></script>

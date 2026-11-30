@@ -1,0 +1,4 @@
+{% macro user_message(text) %}<p class="user-message">{{ text }}</p>{% endmacro %}
+{% macro reply_message(text, id='', hidden=false) %}<p class="turn-status"{% if id %} id="{{ id }}"{% endif %} role="status"{% if hidden %} hidden{% endif %}>{{ text }}</p>{% endmacro %}
+{% macro chat_turn(id, status, cursor, model='', effort='') %}<article class="turn" data-run="{{ id }}" data-status="{{ status }}" data-cursor="{{ cursor }}" data-model="{{ model }}" data-effort="{{ effort }}" data-pending="{% if status == 'running' or status == 'stopping' %}true{% else %}false{% endif %}">{{ caller() }}</article>{% endmacro %}
+{% macro chat_prompt(id, rows, limit, placeholder, autofocus=false, required=true) %}<textarea{% if id %} id="{{ id }}"{% endif %} name="prompt" rows="{{ rows }}" maxlength="{{ limit }}"{% if required %} required{% endif %}{% if autofocus %} autofocus{% endif %} placeholder="{{ placeholder }}"></textarea>{% endmacro %}
