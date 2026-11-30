@@ -1,4 +1,12 @@
+{% if widget_data.room %}
+<div role="log" aria-label="Messages" data-chat-room data-thread="{{ widget_data.url }}" data-stream-url="{{ widget_data.stream_url }}" data-poll-url="{{ widget_data.url }}/poll" data-cursor="{{ widget_data.cursor }}" data-transport="{{ widget_data.transport }}" data-poll-interval="{{ widget_data.poll_interval }}">
+  {% for message in widget_data.room_messages %}
+  {{ message | safe }}
+  {% endfor %}
+</div>
+{% else %}
 <div role="log" aria-label="Messages" data-chat-messages data-thread="{{ widget_data.url }}" data-prefix="{{ widget_data.prefix }}" data-stream="{{ widget_data.stream_url }}" data-transport="{{ widget_data.transport }}" data-poll-interval="{{ widget_data.poll_interval }}">
   {% for turn in widget_data.turns %}{{ turn | safe }}{% endfor %}
 </div>
+{% endif %}
 <script defer src="{{ widget_data.prefix }}/_assets/chat.js"></script>

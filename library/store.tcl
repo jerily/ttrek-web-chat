@@ -5,7 +5,7 @@ proc ::ttrek::web::chat::initdb {connection} {
 }
 
 proc ::ttrek::web::chat::create {args} {
-    set store [::ttrek::web::core::options {-connection {} -scope {} -reply {} -max-message-chars 12000} {*}$args]
+    set store [::ttrek::web::core::options {-connection {} -scope {} -reply {} -mode private -author-name {} -max-message-chars 12000} {*}$args]
     if {[dict get $store -connection] eq {} || ![regexp {^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$} [dict get $store -scope]]} {
         error "Chat requires a connection and a stable scope."
     }
@@ -144,7 +144,15 @@ proc ::ttrek::web::chat::finish {store owner conversation run kind text} {
 
 proc ::ttrek::web::chat::member {store writable operation owner args} {
     if {$owner eq {} || [string length $owner] > 128} {fail 403 "Sign in to use chat."}
+    check_operation [dict get $store -mode] $operation [llength $args]
     if {!$writable && $operation in {create send reply}} {fail 403 "A writable member route is required."}
+    if {[dict get $store -mode] eq "room"} {
+        switch -- $operation {
+            history {return [room_history $store {*}$args]}
+            send {return [room_send $store $owner {*}$args]}
+            default {fail 422 "Shared rooms support history and send."}
+        }
+    }
     switch -- $operation {
         list {
             set q [where $store [db_select web_chat_conversations -columns {id title created_at}] owner $owner]

@@ -1,5 +1,5 @@
 {% if widget_data.writable %}
-<form method="post" action="{{ widget_data.url }}/messages" data-chat-composer data-thread="{{ widget_data.url }}" data-csrf="{{ widget_data.csrf }}">
+<form method="post" action="{{ widget_data.url }}/messages" {% if widget_data.room %}data-chat-room-composer{% else %}data-chat-composer{% endif %} data-thread="{{ widget_data.url }}" data-csrf="{{ widget_data.csrf }}">
   <label>Message {{ widget_data.prompt | safe }}</label>
   <button type="submit">Send</button><span role="status"></span>
 </form>

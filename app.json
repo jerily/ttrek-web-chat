@@ -1,7 +1,7 @@
 {
   "format": "ttrek-web-app/1",
   "package": "ttrek-web-chat",
-  "summary": "Owner-scoped conversations, a composer and replayable chat updates.",
+  "summary": "Private conversations and shared signed-in member chat rooms.",
   "safeInterp": {
     "command": "chat",
     "target": "::ttrek::web::chat::safe_interp_chat",
@@ -26,7 +26,8 @@
         },
         "properties": {
           "conversation": {
-            "type": "string"
+            "type": "string",
+            "default": ""
           }
         },
         "prepare": [
@@ -44,7 +45,8 @@
         },
         "properties": {
           "conversation": {
-            "type": "string"
+            "type": "string",
+            "default": ""
           }
         },
         "prepare": [
@@ -62,7 +64,8 @@
         },
         "properties": {
           "conversation": {
-            "type": "string"
+            "type": "string",
+            "default": ""
           }
         },
         "prepare": [
@@ -76,39 +79,44 @@
     }
   },
   "inputs": {
-    "settings.chat_transport": {
+    "settings.mode": {
+      "type": "string",
+      "default": "private",
+      "summary": "Private member conversations or one shared room for signed-in members (room)."
+    },
+    "settings.transport": {
       "type": "string",
       "default": "polling",
       "summary": "Receive updates using polling or streaming. Streaming requires a streaming HTTP listener."
     },
-    "settings.chat_poll_interval_ms": {
+    "settings.poll_interval_ms": {
       "type": "integer",
       "default": 1500,
       "summary": "Milliseconds between requests while waiting for updates.",
       "minimum": 100,
       "maximum": 60000
     },
-    "settings.chat_title": {
+    "settings.title": {
       "type": "string",
       "default": "Chat",
-      "summary": "Heading on the conversation index."
+      "summary": "Heading for this chat instance."
     },
-    "settings.chat_placeholder": {
+    "settings.placeholder": {
       "type": "string",
       "default": "Message",
       "summary": "Placeholder in the message composer."
     },
-    "settings.chat_max_message_chars": {
+    "settings.max_message_chars": {
       "type": "integer",
       "default": 12000,
       "summary": "Maximum characters in an outgoing user message.",
       "minimum": 1,
       "maximum": 65536
     },
-    "settings.chat_reply_mode": {
+    "settings.reply_mode": {
       "type": "string",
       "default": "manual",
-      "summary": "Choose manual replies, local echo, or the host-configured AI provider."
+      "summary": "Private replies use manual, echo or ai. Shared rooms use manual."
     }
   },
   "router": {
@@ -150,6 +158,60 @@
         },
         "asset"
       ]
+    },
+    {
+      "id": "room_messages",
+      "summary": "Post a message to this room.",
+      "methods": [
+        "POST"
+      ],
+      "path": "/messages",
+      "handler": [
+        "::ttrek::web::chat::dispatch",
+        {
+          "bind": "config"
+        },
+        "room_messages"
+      ],
+      "access": {
+        "signedIn": true
+      }
+    },
+    {
+      "id": "room_poll",
+      "summary": "Read new room messages after a sequence.",
+      "methods": [
+        "GET"
+      ],
+      "path": "/poll",
+      "handler": [
+        "::ttrek::web::chat::dispatch",
+        {
+          "bind": "config"
+        },
+        "room_poll"
+      ],
+      "access": {
+        "signedIn": true
+      }
+    },
+    {
+      "id": "room_events",
+      "summary": "Subscribe to messages in this room.",
+      "methods": [
+        "GET"
+      ],
+      "path": "/events",
+      "handler": [
+        "::ttrek::web::chat::dispatch",
+        {
+          "bind": "config"
+        },
+        "room_events"
+      ],
+      "access": {
+        "signedIn": true
+      }
     },
     {
       "id": "thread",

@@ -1,6 +1,6 @@
 PREFIX ?= /usr/local
 TCLSH ?= tclsh9.1
-pkgdir = $(DESTDIR)$(PREFIX)/lib/ttrek-web-chat0.1.0
+pkgdir = $(DESTDIR)$(PREFIX)/lib/ttrek-web-chat0.2.0
 .PHONY: install test
 install:
 	install -d "$(pkgdir)"
@@ -9,4 +9,5 @@ install:
 
 test:
 	TCLLIBPATH="$(CURDIR) $$TCLLIBPATH" $(TCLSH) tests/chat.test
+	TCLLIBPATH="$(CURDIR) $$TCLLIBPATH" $(TCLSH) tests/rooms.test
 	node --test tests/client.test.js

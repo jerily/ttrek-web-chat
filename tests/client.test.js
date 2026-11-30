@@ -6,7 +6,7 @@ const path = require("node:path");
 
 function client(globals) {
   const context = {
-    window: {location: {href: "https://app.test/chat"}},
+    window: {addEventListener() {}, location: {href: "https://app.test/chat"}},
     document: {addEventListener() {}, readyState: "loading"},
     URL, AbortController, setTimeout, clearTimeout, ...globals
   };
@@ -88,4 +88,144 @@ test("a live terminal event replaces the pending turn with the decorated server 
   await refreshed;
   assert.equal(visible.fragment, "complete with decoration");
   assert.deepEqual(requests, ["/chat/abc/messages", "/chat/turn1/turn"]);
+});
+
+function roomBlock(thread, cursor = "0", transport = "streaming") {
+  return {
+    dataset: {thread, cursor, transport, streamUrl: thread + "/events", pollUrl: thread + "/poll", pollInterval: "100"},
+    children: [], append(node) {this.children.push(node);}
+  };
+}
+
+function roomClient(blocks, globals) {
+  const listeners = {};
+  client({
+    window: {location: {href: "https://app.test/"}, addEventListener(name, listener) {listeners[name] = listener;}},
+    document: {
+      readyState: "complete",
+      querySelectorAll(selector) {return selector === "[data-chat-room]" ? blocks : [];},
+      addEventListener(name, listener) {listeners[name] = listener;},
+      createElement(tag) {return {tag, dataset: {}, children: [], append(...nodes) {this.children.push(...nodes);}};}
+    },
+    ...globals
+  });
+  return listeners;
+}
+
+function roomEvent(seq, text) {
+  return {seq, kind: "message", data: {seq, author_id: "id", author_name: "Alice & Bob", text, created_at: 1234}};
+}
+
+test("room streams start while empty, share a connection per mount and merge sends in committed order", async () => {
+  const sources = [];
+  const first = roomBlock("/lounge"), mirror = roomBlock("/lounge", "1"), other = roomBlock("/help");
+  mirror.children.push({dataset: {seq: "1"}});
+  let acknowledge;
+  const accepted = new Promise(resolve => {acknowledge = resolve;});
+  let postCount = 0;
+  const listeners = roomClient([first, mirror, other], {
+    EventSource: class {
+      constructor(url) {this.url = url; sources.push(this);}
+      addEventListener(kind, listener) {this[kind] = listener;}
+      close() {this.closed = true;}
+    },
+    crypto: {randomUUID: () => "request-123"},
+    fetch: (url, options) => {
+      assert.equal(url, "/lounge/messages");
+      assert.equal(options.headers["Idempotency-Key"], "request-123");
+      postCount++;
+      return accepted;
+    }
+  });
+  assert.deepEqual(sources.map(s => s.url.pathname + s.url.search), ["/lounge/events?after=0", "/help/events?after=0"]);
+  const status = {}, input = {value: "<b>hello</b>"};
+  const form = {dataset: {chatRoomComposer: "", csrf: "token", thread: "/lounge"}, action: "/lounge/messages",
+    elements: {prompt: input}, querySelector: () => status};
+  const sent = listeners.submit({target: {closest: () => form}, preventDefault() {}});
+  function deliver(source, seq, text) {
+    source.message({type: "message", lastEventId: seq, data: JSON.stringify(roomEvent(seq, text).data)});
+  }
+  deliver(sources[0], "1", "First");
+  deliver(sources[0], "2", input.value);
+  deliver(sources[0], "2", input.value);
+  acknowledge({ok: true, json: async () => ({seq: "2"})});
+  await sent;
+  assert.equal(postCount, 1);
+  assert.equal(input.value, "");
+  assert.equal(status.textContent, "Sent");
+  for (const block of [first, mirror]) {
+    assert.deepEqual(block.children.map(row => row.dataset.seq), ["1", "2"]);
+    const [label, text] = block.children[1].children;
+    assert.deepEqual([label.tag, label.textContent, text.tag, text.textContent], ["strong", "Alice & Bob", "p", "<b>hello</b>"]);
+  }
+  assert.equal(other.children.length, 0);
+  listeners.pagehide();
+  assert.ok(sources.every(s => s.closed));
+  listeners.pageshow({persisted: true});
+  assert.deepEqual(sources.slice(2).map(s => s.url.searchParams.get("after")), ["2", "0"]);
+  deliver(sources[3], "1", "Support");
+  assert.equal(first.children.length, 2);
+  assert.equal(other.children[0].children[1].textContent, "Support");
+  listeners.pagehide();
+});
+
+test("room polling keeps watching an idle transcript, recovers after disconnect and drains older pages", async () => {
+  const block = roomBlock("/room", "0", "polling");
+  const pages = [
+    {events: [], cursor: "0", terminal: false},
+    new Error("Disconnected"),
+    {events: [roomEvent("1", "a")], cursor: "1", more: true},
+    {events: [roomEvent("1", "a"), roomEvent("2", "b")], cursor: "2", terminal: false}
+  ];
+  const requests = [], timers = [];
+  const listeners = roomClient([block], {
+    fetch: async url => {
+      requests.push(url.pathname + url.search);
+      const page = pages.shift();
+      if (page instanceof Error) throw page;
+      return {ok: true, json: async () => page};
+    },
+    setTimeout: (fn, delay) => {timers.push({fn, delay}); return timers.length;},
+    clearTimeout() {}
+  });
+  for (const delay of [100, 100, 0]) {
+    await new Promise(setImmediate);
+    const next = timers.shift();
+    assert.equal(next.delay, delay);
+    await next.fn();
+  }
+  assert.deepEqual(requests, ["/room/poll?after=0", "/room/poll?after=0", "/room/poll?after=0", "/room/poll?after=1"]);
+  assert.deepEqual(block.children.map(row => row.dataset.seq), ["1", "2"]);
+  assert.equal(block.dataset.cursor, "2");
+  assert.equal(timers[0].delay, 100);
+  listeners.pagehide();
+});
+
+test("room updates adopt authorized decorations for the matching sequence and render mismatches as text", () => {
+  const block = roomBlock("/lounge");
+  const safeRow = '<article data-seq="1"><strong>&lt;img&gt;</strong><p>&lt;b&gt;</p><aside>Helper</aside></article>';
+  let source;
+  const listeners = roomClient([block], {
+    DOMParser: class {
+      parseFromString(fragment, type) {
+        assert.equal(type, "text/html");
+        assert.equal(fragment, safeRow);
+        return {querySelector(selector) {
+          assert.equal(selector, "article[data-seq]");
+          return {dataset: {seq: "1"}, fragment};
+        }};
+      }
+    },
+    EventSource: class {
+      constructor() {source = this;}
+      addEventListener(kind, listener) {this[kind] = listener;}
+      close() {}
+    }
+  });
+  const data = {author_name: "<img>", text: "<b>", fragment: safeRow};
+  for (const seq of ["1", "2"]) source.message({type: "message", lastEventId: seq, data: JSON.stringify(data)});
+  assert.equal(block.children[0].fragment, safeRow);
+  assert.equal(block.children[1].dataset.seq, "2");
+  assert.deepEqual(block.children[1].children.map(el => el.textContent), ["<img>", "<b>"]);
+  listeners.pagehide();
 });

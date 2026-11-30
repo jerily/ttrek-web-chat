@@ -12,8 +12,12 @@ proc ::ttrek::web::chat::settings {values} {
         }
     }
     set result [::ttrek::web::core::options $defaults {*}$values]
-    if {[dict get $result chat_transport] ni {streaming polling}} {fail 422 "Choose streaming or polling."}
-    if {[dict get $result chat_reply_mode] ni {manual echo ai}} {fail 422 "Choose manual, echo or ai replies."}
+    if {[dict get $result transport] ni {streaming polling}} {fail 422 "Choose streaming or polling."}
+    if {[dict get $result reply_mode] ni {manual echo ai}} {fail 422 "Choose manual, echo or ai replies."}
+    if {[dict get $result mode] ni {private room}} {fail 422 "Choose private or room chat."}
+    if {[dict get $result mode] eq "room" && [dict get $result reply_mode] ne "manual"} {
+        fail 422 "Shared rooms use manual replies."
+    }
     return $result
 }
 
@@ -25,9 +29,10 @@ proc ::ttrek::web::chat::mount {router args} {
     dict set m -prefix $prefix
     set settings [settings [dict get $m -settings]]
     dict set m -settings $settings
-    dict set m -store -max-message-chars [dict get $settings chat_max_message_chars]
+    dict set m -store -mode [dict get $settings mode]
+    dict set m -store -max-message-chars [dict get $settings max_message_chars]
     if {[dict get $m -store -reply] eq {}} {
-        switch -- [dict get $settings chat_reply_mode] {
+        switch -- [dict get $settings reply_mode] {
             echo {dict set m -store -reply ::ttrek::web::chat::echo_reply}
             ai {error "Configure a trusted AI reply provider."}
         }
@@ -37,10 +42,13 @@ proc ::ttrek::web::chat::mount {router args} {
     return $m
 }
 
-proc ::ttrek::web::chat::owner {m req ctx} {
+proc ::ttrek::web::chat::viewer {m req ctx} {
     set who [::ttrek::web::user::current_user [dict get $m -user] $req $ctx]
     if {[dict getdef $who id {}] eq {}} {fail 401 "Sign in to use chat."}
-    return [dict get $who id]
+    return $who
+}
+proc ::ttrek::web::chat::owner {m req ctx} {
+    dict get [viewer $m $req $ctx] id
 }
 proc ::ttrek::web::chat::csrf {m req ctx {action issue} {value {}}} {
     return [::ttrek::web::user::csrf [dict get $m -user] $action $req $ctx $value]
@@ -74,23 +82,41 @@ proc ::ttrek::web::chat::widget_fields {m kind props request context} {
     set who [owner $m $request $context]
     set store [dict get $m -store]
     set cfg [dict get $m -settings]
-    set id [dict get $props conversation]
-    set row [conversation $store $who $id]
     set prefix [dict get $m -prefix]
-    set fields [dict create prefix [list S $prefix] title [list S [dict get $row title]] url [list S "$prefix/$id"]]
+    set room [expr {[dict get $cfg mode] eq "room"}]
+    set id [dict getdef $props conversation {}]
+    if {$room} {
+        if {$id ne {}} {fail 422 "Room widgets use the mounted room."}
+        set url $prefix
+        set title [dict get $cfg title]
+    } else {
+        set row [conversation $store $who $id]
+        set url "$prefix/$id"
+        set title [dict get $row title]
+    }
+    set fields [dict create prefix [list S $prefix] title [list S $title] url [list S $url] room [list BOOL $room]]
     if {$kind in {conversation messages}} {
-        set turns {}
-        foreach turn [history $store $who $id] {lappend turns [list S [render_turn $m $turn $request $context]]}
-        dict set fields turns [list L $turns]
-        dict set fields stream_url [list S [dict get $m -stream-url]]
-        dict set fields transport [list S [dict get $cfg chat_transport]]
-        dict set fields poll_interval [list N [dict get $cfg chat_poll_interval_ms]]
+        set stream [dict get $m -stream-url]
+        if {$room} {
+            if {$stream eq {}} {set stream "$prefix/events"}
+            set rows [room_history $store]
+            set messages [lmap row $rows {list S [room_fragment $m $row $request $context]}]
+            dict set fields room_messages [list L $messages]
+            dict set fields cursor [list S [dict getdef [lindex $rows end] seq 0]]
+        } else {
+            set turns {}
+            foreach turn [history $store $who $id] {lappend turns [list S [render_turn $m $turn $request $context]]}
+            dict set fields turns [list L $turns]
+        }
+        dict set fields stream_url [list S $stream]
+        dict set fields transport [list S [dict get $cfg transport]]
+        dict set fields poll_interval [list N [dict get $cfg poll_interval_ms]]
     }
     if {$kind in {conversation composer}} {
         dict set fields csrf [list S [csrf $m $request $context]]
         dict set fields writable [list BOOL [dict get $m -writable]]
-        dict set fields placeholder [list S [dict get $cfg chat_placeholder]]
-        dict set fields max_chars [list N [dict get $cfg chat_max_message_chars]]
+        dict set fields placeholder [list S [dict get $cfg placeholder]]
+        dict set fields max_chars [list N [dict get $cfg max_message_chars]]
         set prompt [render prompt $fields]
         dict set fields prompt [list S $prompt]
     }
@@ -132,11 +158,15 @@ proc ::ttrek::web::chat::request_text {req} {
 
 proc ::ttrek::web::chat::handle {m action req ctx params} {
     if {$action eq "asset"} {return [::ttrek::web::core::response 200 [resource assets/chat.js] text/javascript]}
-    set who [owner $m $req $ctx]
+    set viewer [viewer $m $req $ctx]
+    set who [dict get $viewer id]
     set store [dict get $m -store]
+    set room [expr {[dict get $store -mode] eq "room"}]
+    if {$action ne "index" && $room != [string match room_* $action]} {fail 404 "Chat route not found."}
     set prefix [dict get $m -prefix]
     set writable [dict get $m -writable]
     set write [expr {[dict getdef $req httpMethod [dict getdef $req method GET]] eq "POST"}]
+    if {$room && $action eq "index" && $write} {fail 405 "Post room messages to the messages route."}
     if {$write} {
         if {!$writable} {fail 403 "This chat is read-only."}
         if {$action eq "index"} {
@@ -147,6 +177,11 @@ proc ::ttrek::web::chat::handle {m action req ctx params} {
     }
     switch -- $action {
         index {
+            if {$room} {
+                set fields [widget_fields $m conversation {} $req $ctx]
+                return [::ttrek::web::core::response 200 [render thread [dict create prefix [list S $prefix] room [list BOOL true] title [dict get $fields title] \
+                    conversation [list S [render conversation [dict create widget_data [list M $fields]]]]]]]
+            }
             if {$write} {
                 set id [member $store $writable create $who [dict getdef $form title {}]]
                 set res [::ttrek::web::core::response 303 {}]
@@ -157,7 +192,7 @@ proc ::ttrek::web::chat::handle {m action req ctx params} {
             foreach row [member $store $writable list $who] {
                 lappend threads [list M [dict create id [list S [dict get $row id]] title [list S [dict get $row title]]]]
             }
-            return [::ttrek::web::core::response 200 [render index [dict create prefix [list S $prefix] title [list S [dict get $m -settings chat_title]] \
+            return [::ttrek::web::core::response 200 [render index [dict create prefix [list S $prefix] title [list S [dict get $m -settings title]] \
                 threads [list L $threads] writable [list BOOL $writable] csrf [list S [csrf $m $req $ctx]]]]]
         }
         thread {
@@ -171,6 +206,12 @@ proc ::ttrek::web::chat::handle {m action req ctx params} {
                 events [events $store [dict get $row id] 0 50]]
             return [::ttrek::web::core::response 200 [render_turn $m $model $req $ctx]]
         }
+        room_messages {
+            if {!$write} {fail 405 "Use POST."}
+            dict set store -author-name [dict getdef $viewer display_name {}]
+            set seq [member $store $writable send $who [request_text $req] [::ttrek::web::core::header $req idempotency-key]]
+            return [::ttrek::web::core::response 201 [::tjson::typed_to_json [list M [dict create seq [list S $seq]]]] application/json]
+        }
         send {
             if {!$write} {fail 405 "Use POST."}
             set run [send $store $who [dict get $params id] [request_text $req] [::ttrek::web::core::header $req idempotency-key]]
@@ -182,10 +223,14 @@ proc ::ttrek::web::chat::handle {m action req ctx params} {
             set reply [dict create id [list S $run] fragment [list S $fragment]]
             return [::ttrek::web::core::response 202 [::tjson::typed_to_json [list M $reply]] application/json]
         }
-        poll - events {
+        room_poll - room_events - poll - events {
             set after [cursor $req]
-            set reader [list ::ttrek::web::chat::page $m $req $ctx [dict get $params id]]
-            if {$action eq "poll"} {return [poll_response [{*}$reader $after]]}
+            if {$room} {
+                set reader [list ::ttrek::web::chat::room_page $m $req $ctx]
+            } else {
+                set reader [list ::ttrek::web::chat::page $m $req $ctx [dict get $params id]]
+            }
+            if {$action in {poll room_poll}} {return [poll_response [{*}$reader $after]]}
             if {![dict exists $ctx conn]} {fail 501 "This host requires polling for chat updates."}
             return [open_stream [dict get $ctx conn] $reader $after]
         }

@@ -49,7 +49,7 @@ test chat-1.4 {input defaults, event resume precedence, typed poll envelope} -bo
     set body [::tjson::typed_to_simple [::tjson::json_to_typed [dict get $reply body]]]
     set raw [::ttrek::web::chat::cursor {queryString after=7}]
     list $raw [::ttrek::web::chat::cursor {headers {Last-Event-ID 9} queryStringParameters {after 7}}] \
-        [dict get [lindex [dict get $body events] 0] data message] [dict get [::ttrek::web::chat::settings {}] chat_transport]
+        [dict get [lindex [dict get $body events] 0] data message] [dict get [::ttrek::web::chat::settings {}] transport]
 } -result {7 9 done polling}
 test chat-1.5 {stream sends headers, frames and finish; a drained reconnect returns 204} -setup {
     namespace eval ::twebserver {}

@@ -93,7 +93,7 @@
 
   // A request key survives a failed network response while the text is unchanged.
   document.addEventListener("submit", async event => {
-    const form = event.target.closest("[data-chat-composer]");
+    const form = event.target.closest("[data-chat-composer], [data-chat-room-composer]");
     if (!form) return;
     event.preventDefault();
     if (form.dataset.sending) return;
@@ -110,21 +110,31 @@
       const response = await post(form.action, {prompt}, {csrf: form.dataset.csrf, idempotencyKey: form.requestKey});
       if (!response.ok) throw Error(await response.text());
       const result = await response.json();
-      const blocks = Array.from(document.querySelectorAll("[data-chat-messages]"))
-        .filter(block => block.dataset.thread === form.dataset.thread);
-      if (input.value === prompt) input.value = "";
-      status.textContent = blocks.length ? "" : "Sent";
-      for (const block of blocks) {
-        if (Array.from(block.children).some(child => child.dataset.run === result.id)) continue;
-        const turn = parseTurn(result.fragment, result.id);
-        if (!turn) throw Error("Could not display the accepted message.");
-        block.append(turn);
-        watch(block, turn);
+      if ("chatRoomComposer" in form.dataset) {
+        // The room feed delivers this send to every reader in commit order.
+        // Acknowledging this POST cannot skip earlier messages still in transit.
+        status.textContent = "Sent";
+      } else {
+        showAcceptedTurn(form, result, status);
       }
+      if (input.value === prompt) input.value = "";
       form.requestKey = "";
     } catch (error) { status.textContent = error.message; }
     finally { delete form.dataset.sending; }
   });
+
+  function showAcceptedTurn(form, result, status) {
+    const blocks = Array.from(document.querySelectorAll("[data-chat-messages]"))
+      .filter(block => block.dataset.thread === form.dataset.thread);
+    status.textContent = blocks.length ? "" : "Sent";
+    for (const block of blocks) {
+      if (Array.from(block.children).some(child => child.dataset.run === result.id)) continue;
+      const turn = parseTurn(result.fragment, result.id);
+      if (!turn) throw Error("Could not display the accepted message.");
+      block.append(turn);
+      watch(block, turn);
+    }
+  }
 
   function parseTurn(fragment, id) {
     const parsed = new DOMParser().parseFromString(fragment, "text/html");
@@ -168,11 +178,65 @@
     });
   }
 
+  function roomMessage(data, seq) {
+    if (typeof data.fragment === "string") {
+      // Decorated fragments come from the authorized server-side renderer.
+      const document = new DOMParser().parseFromString(data.fragment, "text/html");
+      const article = document.querySelector("article[data-seq]");
+      if (article?.dataset.seq === seq) return article;
+    }
+    const article = document.createElement("article");
+    article.dataset.seq = seq;
+    const author = document.createElement("strong");
+    author.textContent = data.author_name;
+    const text = document.createElement("p");
+    text.textContent = data.text;
+    article.append(author, text);
+    return article;
+  }
+
+  function watchRoom(blocks) {
+    const settings = blocks[0].dataset;
+    // Separate widgets may have taken their initial snapshots at different times.
+    const after = blocks.reduce((cursor, block) => BigInt(block.dataset.cursor) < BigInt(cursor)
+      ? block.dataset.cursor : cursor, settings.cursor);
+    return subscribe({transport: settings.transport, streamUrl: settings.streamUrl, pollUrl: settings.pollUrl,
+      after, pollInterval: Number(settings.pollInterval), events: ["message"],
+      onEvent(event) {
+        const data = JSON.parse(event.data);
+        for (const block of blocks) {
+          if (BigInt(event.lastEventId) <= BigInt(block.dataset.cursor)) continue;
+          block.append(roomMessage(data, event.lastEventId));
+          block.dataset.cursor = event.lastEventId;
+        }
+      }
+    });
+  }
+
+  let roomFeeds = [];
+  function startRooms() {
+    const rooms = new Map();
+    for (const block of document.querySelectorAll("[data-chat-room]")) {
+      const key = block.dataset.thread;
+      if (!rooms.has(key)) rooms.set(key, []);
+      rooms.get(key).push(block);
+    }
+    roomFeeds = Array.from(rooms.values(), watchRoom);
+  }
+
   function start() {
+    startRooms();
     for (const block of document.querySelectorAll("[data-chat-messages]")) {
       for (const turn of block.querySelectorAll("[data-run]")) watch(block, turn);
     }
   }
+  window.addEventListener("pagehide", () => {
+    for (const feed of roomFeeds) feed.close();
+    roomFeeds = [];
+  });
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) startRooms();
+  });
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
 })();
