@@ -1,0 +1,205 @@
+{
+  "version": 1,
+  "tables": [
+    {
+      "name": "web_chat_conversations",
+      "columns": {
+        "scope": {
+          "type": "varchar",
+          "length": 128,
+          "not_null": true
+        },
+        "id": {
+          "type": "varchar",
+          "length": 128,
+          "not_null": true
+        },
+        "owner": {
+          "type": "varchar",
+          "length": 128,
+          "not_null": true
+        },
+        "title": {
+          "type": "text",
+          "not_null": true
+        },
+        "created_at": {
+          "type": "bigint",
+          "not_null": true
+        }
+      },
+      "primary_key": [
+        "scope",
+        "id"
+      ],
+      "indexes": [
+        {
+          "name": "web_chat_owner",
+          "columns": [
+            "scope",
+            "owner",
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "web_chat_turns",
+      "columns": {
+        "scope": {
+          "type": "varchar",
+          "length": 128,
+          "not_null": true
+        },
+        "id": {
+          "type": "varchar",
+          "length": 128,
+          "not_null": true
+        },
+        "conversation_id": {
+          "type": "varchar",
+          "length": 128,
+          "not_null": true
+        },
+        "prompt": {
+          "type": "text",
+          "not_null": true
+        },
+        "request_key": {
+          "type": "varchar",
+          "length": 128
+        },
+        "created_at": {
+          "type": "bigint",
+          "not_null": true
+        }
+      },
+      "primary_key": [
+        "scope",
+        "id"
+      ],
+      "indexes": [
+        {
+          "name": "web_chat_request_key",
+          "columns": [
+            "scope",
+            "conversation_id",
+            "request_key"
+          ],
+          "unique": true
+        },
+        {
+          "name": "web_chat_history",
+          "columns": [
+            "scope",
+            "conversation_id",
+            "created_at",
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "web_chat_events",
+      "columns": {
+        "scope": {
+          "type": "varchar",
+          "length": 128,
+          "not_null": true
+        },
+        "run_id": {
+          "type": "varchar",
+          "length": 128,
+          "not_null": true
+        },
+        "seq": {
+          "type": "bigint",
+          "not_null": true
+        },
+        "kind": {
+          "type": "varchar",
+          "length": 128,
+          "not_null": true
+        },
+        "payload": {
+          "type": "text",
+          "not_null": true
+        }
+      },
+      "primary_key": [
+        "scope",
+        "run_id",
+        "seq"
+      ],
+      "indexes": []
+    },
+    {
+      "name": "web_chat_rooms",
+      "columns": {
+        "scope": {
+          "type": "varchar",
+          "not_null": true,
+          "length": 128
+        },
+        "last_seq": {
+          "type": "bigint",
+          "not_null": true
+        }
+      },
+      "primary_key": [
+        "scope"
+      ]
+    },
+    {
+      "name": "web_chat_room_messages",
+      "columns": {
+        "scope": {
+          "type": "varchar",
+          "not_null": true,
+          "length": 128
+        },
+        "seq": {
+          "type": "bigint",
+          "not_null": true
+        },
+        "author_id": {
+          "type": "varchar",
+          "not_null": true,
+          "length": 128
+        },
+        "author_name": {
+          "type": "text",
+          "not_null": true
+        },
+        "text": {
+          "type": "text",
+          "not_null": true
+        },
+        "request_key": {
+          "type": "varchar",
+          "not_null": true,
+          "length": 128
+        },
+        "created_at": {
+          "type": "bigint",
+          "not_null": true
+        }
+      },
+      "primary_key": [
+        "scope",
+        "seq"
+      ],
+      "indexes": [
+        {
+          "name": "web_chat_room_request_key",
+          "columns": [
+            "scope",
+            "author_id",
+            "request_key"
+          ],
+          "unique": true
+        }
+      ]
+    }
+  ]
+}

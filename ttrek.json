@@ -1,0 +1,22 @@
+{
+  "name": "ttrek-web-chat",
+  "version": "0.3.1",
+  "url": "https://github.com/jerily/ttrek-web-chat",
+  "license": "BSD-3-Clause",
+  "description": "Private conversations and shared member rooms with streaming and polling delivery.",
+  "dependencies": {
+    "ttrek-web-i18n": "^0.2.1",
+    "tcl": "^9.1.0",
+    "ttrek-web-core": "^0.3.3",
+    "ttrek-web-user": "^3.0.5",
+    "thashlib": "^0.1.2",
+    "tpersist": "^0.1.14",
+    "jinja2-tcl": "^0.2.0",
+    "ksuid-tcl": "^1.0.5",
+    "tjson": "^1.0.30"
+  },
+  "build": {"default": [
+    {"cmd": "cd", "dirname": "$SOURCE_DIR"},
+    {"cmd": "make_install", "options": [{"name": "PREFIX", "value": "$INSTALL_DIR"}]}
+  ]}
+}

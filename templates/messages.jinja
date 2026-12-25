@@ -1,0 +1,13 @@
+{% include "widgets.jinja" %}<link rel="stylesheet" href="{{ ttrek_cdn['ttrek-web-chat/assets/chat.css'] or prefix ~ '/_assets/chat.css' }}">
+{% if room %}
+<div class="ttrek-chat-log" role="log" aria-label="{{ widget("chat_ui:messages") }}" data-chat-room data-thread="{{ url }}" data-stream-url="{{ stream_url }}" data-poll-url="{{ url }}/poll" data-cursor="{{ cursor }}" data-transport="{{ transport }}" data-poll-interval="{{ poll_interval }}">
+  {% for message in room_messages %}
+  {{ widget(message) }}
+  {% endfor %}
+</div>
+{% else %}
+<div class="ttrek-chat-log" role="log" aria-label="{{ widget("chat_ui:messages") }}" data-chat-messages data-thread="{{ url }}" data-prefix="{{ prefix }}" data-stream="{{ stream_url }}" data-transport="{{ transport }}" data-poll-interval="{{ poll_interval }}">
+  {% for turn in turns %}{{ widget(turn) }}{% endfor %}
+</div>
+{% endif %}
+<script defer src="{{ ttrek_cdn['ttrek-web-chat/assets/chat.js'] or prefix ~ '/_assets/chat.js' }}"></script>

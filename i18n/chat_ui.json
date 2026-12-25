@@ -1,0 +1,13 @@
+{
+  "entries": [
+    {"key": "chat", "translations": {"en": "Chat"}},
+    {"key": "conversation_title", "translations": {"en": "Conversation title"}},
+    {"key": "conversations", "translations": {"en": "Conversations"}},
+    {"key": "could_not_display_the_accepted_message", "translations": {"en": "Could not display the accepted message."}},
+    {"key": "message", "translations": {"en": "Message"}},
+    {"key": "messages", "translations": {"en": "Messages"}},
+    {"key": "new_conversation", "translations": {"en": "New conversation"}},
+    {"key": "send", "translations": {"en": "Send"}},
+    {"key": "sent", "translations": {"en": "Sent"}}
+  ]
+}

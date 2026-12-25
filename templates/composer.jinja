@@ -1,0 +1,8 @@
+{% include "widgets.jinja" %}{% if writable %}
+{% if not has_chat_styles %}<link rel="stylesheet" href="{{ ttrek_cdn['ttrek-web-chat/assets/chat.css'] or prefix ~ '/_assets/chat.css' }}">{% endif %}
+<form class="ttrek-chat-composer" data-sent="{{ widget("chat_ui:sent") }}" data-could-not-display-the-accepted-message="{{ widget("chat_ui:could_not_display_the_accepted_message") }}" method="post" action="{{ url }}/messages" {% if room %}data-chat-room-composer{% else %}data-chat-composer{% endif %} data-thread="{{ url }}" data-csrf="{{ csrf }}">
+  <label>{{ widget("chat_ui:message") }} {{ widget("chat:prompt") }}</label>
+  <button type="submit">{{ widget("chat_ui:send") }}</button><span role="status"></span>
+</form>
+<script defer src="{{ ttrek_cdn['ttrek-web-chat/assets/chat.js'] or prefix ~ '/_assets/chat.js' }}"></script>
+{% endif %}

@@ -1,0 +1,19 @@
+{% include "widgets.jinja" %}
+<!doctype html>
+<html lang="{{ locale }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }}</title>
+</head>
+<body class="ttrek-chat-page">
+  <main>
+    <header>
+      {% if not room %}<a href="{{ prefix }}">{{ widget("chat_ui:conversations") }}</a>{% endif %}
+      <h1>{{ title }}</h1>
+    </header>
+    {{ widget("chat:conversation") }}
+  </main>
+  <footer>{% include "i18n-edit.jinja" %}</footer>
+</body>
+</html>

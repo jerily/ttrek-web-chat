@@ -1,0 +1,29 @@
+{% include "widgets.jinja" %}
+<!doctype html>
+<html lang="{{ locale }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }}</title>
+  <link rel="stylesheet" href="{{ ttrek_cdn['ttrek-web-chat/assets/chat.css'] or prefix ~ '/_assets/chat.css' }}">
+</head>
+<body class="ttrek-chat-page">
+  <main>
+    <header><h1>{{ title }}</h1></header>
+    {% if writable %}
+    <form class="ttrek-chat-create" method="post" action="{{ prefix }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="chat-thread-title">{{ widget("chat_ui:conversation_title") }}</label>
+      <div>
+        <input id="chat-thread-title" name="title" maxlength="160" required>
+        <button type="submit">{{ widget("chat_ui:new_conversation") }}</button>
+      </div>
+    </form>
+    {% endif %}
+    <ul class="ttrek-chat-threads">
+      {% for thread in threads %}<li><a href="{{ prefix }}/{{ thread.id }}">{{ thread.title }}</a></li>{% endfor %}
+    </ul>
+  </main>
+  <footer>{% include "i18n-edit.jinja" %}</footer>
+</body>
+</html>

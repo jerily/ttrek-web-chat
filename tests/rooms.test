@@ -1,0 +1,108 @@
+package require tcltest
+package require ttrek-web-chat 0.3.1
+namespace import ::tcltest::test
+# Set CHAT_TEST_PG to a tpersist option dict for a dedicated PostgreSQL test database.
+# Both test connections participate in the same concurrent send regression.
+namespace eval ::roomtest {
+    proc open_db {} {
+        if {[info exists ::env(CHAT_TEST_PG)]} {
+            return [::tpersist::db_connect -dialect postgresql {*}$::env(CHAT_TEST_PG) -autobegin 0]
+        }
+        return [::tpersist::db_connect -database $::env(CHAT_TEST_SQLITE) -timeout 10000 -autobegin 0]
+    }
+    proc store {scope} {
+        ::ttrek::web::chat::create -connection [open_db] -scope $scope -mode room
+    }
+    proc member {store op owner args} {
+        ::ttrek::web::chat::member $store true $op $owner {*}$args
+    }
+    proc worker {scope} {
+        set conn [store $scope]
+        for {set i 0} {$i < 8} {incr i} {member $conn send Alice "message $i" "retry-$i"}
+        ::tpersist::db_disconnect [dict get $conn -connection]
+    }
+}
+if {[llength $argv] == 2 && [lindex $argv 0] eq "room-worker"} {
+    ::roomtest::worker [lindex $argv 1]
+    exit
+}
+set createdSQLite [expr {![info exists ::env(CHAT_TEST_PG)]}]
+if {$createdSQLite} {
+    set temporary [file tempfile path]
+    close $temporary
+    set ::env(CHAT_TEST_SQLITE) $path
+}
+set scope "roomtest-[::ksuid::generate_ksuid]"
+set room [::roomtest::store $scope]
+set db [dict get $room -connection]
+::ttrek::web::chat::initdb $db
+
+test rooms-1 {room sender, authorization and cursor pagination stay within their mount} -body {
+    set a [dict replace $room -author-name {Alice's public name}]
+    set b [dict replace $room -author-name Bob]
+    set other [dict replace $room -scope "$scope-2"]
+    set result {}
+    foreach s [list $a $b $a] who {a b a} text {one two one} {
+        lappend result [::roomtest::member $s send $who $text same-key]
+    }
+    set before [::roomtest::member $b history b 2]
+    lappend result [dict get [lindex $before 0] author_name] [llength [::roomtest::member $other history b]]
+    foreach script [list [list ::roomtest::member $a send a change same-key] \
+        [list ::ttrek::web::chat::member $a false send a x k] \
+        [list ::roomtest::member $a history {}] [list ::roomtest::member $a create b title] \
+        [list ::roomtest::member $a send b forged author key]] {
+        catch $script msg opts
+        lappend result [lindex [dict get $opts -errorcode] 2]
+    }
+    set result
+} -result {1 2 1 {Alice's public name} 0 409 403 403 422 422}
+
+test rooms-2 {concurrent senders allocate ordered room sequences and retries publish once} -body {
+    set children {}
+    set topic "$scope-concurrent"
+    for {set i 0} {$i < 4} {incr i} {
+        lappend children [open [list | [info nameofexecutable] [file normalize [info script]] room-worker $topic] r]
+    }
+    foreach child $children {read $child; close $child}
+    set history [::roomtest::member [dict replace $room -scope $topic] history Alice]
+    lmap row $history {dict get $row seq}
+} -result {1 2 3 4 5 6 7 8}
+
+test rooms-3 {public settings and mode-specific generator samples} -body {
+    catch {::ttrek::web::chat::settings {mode group}} invalid opts
+    catch {::ttrek::web::chat::settings {mode room reply_mode echo}} rejected rejectOpts
+    set roomProps [::ttrek::web::chat::settings {title Workshop mode room transport streaming}]
+    set callback [list ::ttrek::web::chat::sample_member room true]
+    set result [::ttrek::web::chat::safe_interp_chat {} member [dict create support $callback] send support msg key]
+    list [dict get $opts -errorcode] [dict get $rejectOpts -errorcode] [dict get $roomProps title] $result
+} -result {{TTREK DATA 422} {TTREK DATA 422} Workshop 1}
+
+test rooms-4 {room tables and bounded scoped reads compile for each storage dialect} -body {
+    set schema [::tpersist::db_read_schema [file join [file dirname [info script]] .. sql schema.json]]
+    set query [::tpersist::db_limit [::tpersist::db_order_by [::ttrek::web::chat::room_select $room] -expr {seq DESC}] 50]
+    set result {}
+    foreach dialect {sqlite postgresql mysql} {
+        set ddl {}
+        foreach definition [dict get $schema tables] {
+            if {[string match web_chat_room* [dict get $definition name]]} {
+                lappend ddl [::tpersist::db_schema_sql $definition -dialect $dialect]
+            }
+        }
+        set sql [dict get [::tpersist::db_compile $query -dialect $dialect] sql]
+        lappend result [llength $ddl] [expr {[string match {*scope*ORDER BY*seq*DESC*LIMIT*} $sql]}]
+    }
+    set result
+} -result {2 1 2 1 2 1}
+
+test rooms-5 {room decorator fragment escapes member text and label} -body {
+    set row {seq 7 author_id a author_name {Alice<B>} text {<script>text()</script>} created_at 123}
+    set m [dict create -decorate [list apply {{message req ctx} {return "<aside>Tools</aside>"}}]]
+    string match {*<strong>Alice&lt;B&gt;</strong><p>&lt;script&gt;text()&lt;/script&gt;</p><aside>Tools</aside>*} \
+        [::ttrek::web::chat::room_fragment $m $row {} {}]
+} -result 1
+
+::tpersist::db_disconnect $db
+if {$createdSQLite} {file delete $path}
+set failed $::tcltest::numTests(Failed)
+::tcltest::cleanupTests
+if {$failed} {exit 1}
